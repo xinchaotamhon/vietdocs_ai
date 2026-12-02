@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vietdocs-ai"
+version = "0.2.0"
+description = "San pham lam Word (.docx/.pdf) cho nguoi Viet cung AI cuc bo (LFM3 / llama.cpp / WordCraft) khong lo het token"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "hiSoft", email = "xinchaotamhon@gmail.com" }
+]
+dependencies = []
+
+[project.optional-dependencies]
+qa = ["pillow>=10.0.0", "numpy>=1.26.0"]
+
+[project.scripts]
+vietdocs-ai = "vietdocs_ai.cli:main"
+vietdocs-ooxml = "vietdocs_ai.ooxml_qa:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

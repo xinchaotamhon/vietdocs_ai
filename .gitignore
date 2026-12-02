@@ -1,0 +1,37 @@
+# Python caches & build outputs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Secrets & local configs
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*secret*
+*token*
+
+# Local runtime models, temporary files & generated user documents
+models/
+*.gguf
+*.bin
+*.tmp
+output/
+tmp/
+
+# Workspace control, private documents & local IDE pointers (kept local / restic-backed, never pushed)
+dan_chu/
+tai_lieu/
+.agents/
+GEMINI.md
+vietdocs_ai.cmd
+*.bak

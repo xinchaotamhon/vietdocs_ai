@@ -1,0 +1,83 @@
+[
+  {
+    "id": "ex_create_don",
+    "tags": ["tao moi", "don xin", "nghi phep", "nd30", "a4"],
+    "user": "Tạo giúp tôi một file Word đơn xin nghỉ phép chuẩn A4 tên file don_nghi_phep.docx cho nhân viên Nguyễn Văn A nghỉ 2 ngày.",
+    "assistant_tool_call": {
+      "name": "create_vn_document",
+      "arguments": {
+        "out_path": "don_nghi_phep.docx",
+        "title": "ĐƠN XIN NGHỈ PHÉP",
+        "official_header": true,
+        "paragraphs": [
+          "Kính gửi: Ban Giám đốc và Phòng Nhân sự Công ty [Tên công ty].",
+          "Tôi tên là: Nguyễn Văn A. Chức vụ/Bộ phận: [Bộ phận].",
+          "Nay tôi làm đơn này kính đề nghị cho tôi được nghỉ phép 02 ngày (từ ngày [...] đến hết ngày [...]) vì lý do việc gia đình.",
+          "Trong thời gian nghỉ, tôi sẽ bàn giao công việc cho [Người nhận bàn giao]. Rất mong nhận được sự chấp thuận của Quý cấp."
+        ]
+      }
+    }
+  },
+  {
+    "id": "ex_inspect_before_patch",
+    "tags": ["mau", "giu khung", "dien vao", "bang", "thay the"],
+    "user": "Hãy xem cấu trúc bảng trong file mau_ke_hoach.docx để chuẩn bị điền tuần mới mà giữ nguyên khung.",
+    "assistant_tool_call": {
+      "name": "inspect_docx",
+      "arguments": {
+        "docx_path": "mau_ke_hoach.docx"
+      }
+    }
+  },
+  {
+    "id": "ex_replace_placeholder",
+    "tags": ["thay the", "placeholder", "giu khung", "mau"],
+    "user": "Thay {{HO_TEN}} thành Trần Thị B và {{NGAY}} thành 02/12/2026 trong file mau_hop_dong.docx rồi lưu sang hop_dong_B.docx, kiểm tra không sót chữ MẪU CŨ.",
+    "assistant_tool_call": {
+      "name": "replace_placeholders",
+      "arguments": {
+        "template_path": "mau_hop_dong.docx",
+        "out_path": "hop_dong_B.docx",
+        "replacements": {
+          "{{HO_TEN}}": "Trần Thị B",
+          "{{NGAY}}": "02/12/2026"
+        },
+        "forbidden_terms": ["MẪU CŨ"]
+      }
+    }
+  },
+  {
+    "id": "ex_patch_table_cell",
+    "tags": ["sua o", "bang", "giu khung", "mau"],
+    "user": "Sửa ô hàng 2 cột 2 ở bảng đầu tiên (bảng 0, row 1, col 1) trong mau.docx thành 'Hoàn thành kiểm tra' và lưu thành out.docx.",
+    "assistant_tool_call": {
+      "name": "fill_template_cells",
+      "arguments": {
+        "template_path": "mau.docx",
+        "out_path": "out.docx",
+        "cells": [
+          {
+            "table": 0,
+            "row": 1,
+            "col": 1,
+            "lines": ["Hoàn thành kiểm tra"]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "ex_verify_pdf",
+    "tags": ["xuat pdf", "kiem tra", "pdf", "verify", "doi chieu"],
+    "user": "Xuất file out.docx ra out.pdf và đối chiếu giữ khung với bản gốc mau.docx ở trang 1,2.",
+    "assistant_tool_call": {
+      "name": "export_and_verify_pdf",
+      "arguments": {
+        "docx_path": "out.docx",
+        "pdf_out": "out.pdf",
+        "baseline_path": "mau.docx",
+        "pages": "1,2"
+      }
+    }
+  }
+]
