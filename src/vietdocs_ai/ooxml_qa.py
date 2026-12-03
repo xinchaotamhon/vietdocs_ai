@@ -226,11 +226,15 @@ def _set_paragraph_text(p: ET.Element, text: str, template_rpr: ET.Element | Non
     run = ET.Element(wtag("r"))
     if r_pr is not None:
         run.append(r_pr)
-    wt = ET.Element(wtag("t"))
-    if text.startswith(" ") or text.endswith(" ") or "  " in text:
-        wt.set(f"{{{XML_NS}}}space", "preserve")
-    wt.text = text
-    run.append(wt)
+    parts = text.replace("\r\n", "\n").split("\n")
+    for idx, seg in enumerate(parts):
+        if idx > 0:
+            run.append(ET.Element(wtag("br")))
+        wt = ET.Element(wtag("t"))
+        if seg.startswith(" ") or seg.endswith(" ") or "  " in seg:
+            wt.set(f"{{{XML_NS}}}space", "preserve")
+        wt.text = seg
+        run.append(wt)
     p.append(run)
 
 

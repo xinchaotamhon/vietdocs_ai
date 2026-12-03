@@ -51,6 +51,7 @@ def route_skills_and_examples(
     user_query: str,
     *,
     has_input_file: bool = False,
+    has_cloud_tools: bool = False,
     skills_dir: Path | None = None,
     max_skills: int = 2,
     max_examples: int = 2,
@@ -62,6 +63,8 @@ def route_skills_and_examples(
     scored_docs: list[tuple[int, int, SkillDoc]] = []
     for idx, doc in enumerate(docs):
         hits = sum(1 for kw in doc.triggers if kw and kw in q)
+        if has_cloud_tools and "ket_noi_cloud" in doc.name:
+            hits += 4
         if has_input_file and "giu_khung" in doc.name:
             hits += 2
         if not has_input_file and "tao_van_ban" in doc.name and hits == 0:
@@ -74,6 +77,8 @@ def route_skills_and_examples(
     for idx, ex in enumerate(examples):
         tags = [normalize_vi(t) for t in ex.get("tags", [])]
         hits = sum(1 for t in tags if t and t in q)
+        if has_cloud_tools and any(t in ("claude", "gemini", "chatgpt", "cloud", "draft") for t in tags):
+            hits += 3
         if has_input_file and any(t in ("mau", "giu khung", "thay the", "sua o") for t in tags):
             hits += 1
         scored_ex.append((hits, -idx, ex))
@@ -82,10 +87,16 @@ def route_skills_and_examples(
     return chosen_docs, chosen_ex
 
 
-def build_system_prompt(user_query: str, *, has_input_file: bool = False, skills_dir: Path | None = None) -> str:
+def build_system_prompt(
+    user_query: str,
+    *,
+    has_input_file: bool = False,
+    has_cloud_tools: bool = False,
+    skills_dir: Path | None = None,
+) -> str:
     """Compile a concise Vietnamese system prompt + matched micro-skills + few-shot tool calls."""
     chosen_docs, chosen_ex = route_skills_and_examples(
-        user_query, has_input_file=has_input_file, skills_dir=skills_dir
+        user_query, has_input_file=has_input_file, has_cloud_tools=has_cloud_tools, skills_dir=skills_dir
     )
     parts = [
         "Bạn là VietDocs AI — trợ lý soạn thảo và chỉnh sửa tài liệu Word (.docx/.pdf) tiếng Việt.",

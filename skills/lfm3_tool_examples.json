@@ -79,5 +79,30 @@
         "pages": "1,2"
       }
     }
+  },
+  {
+    "id": "ex_cloud_draft_then_apply",
+    "tags": ["claude", "gemini", "chatgpt", "cloud", "draft", "giao an", "ke hoach tuan", "viet dai"],
+    "user": "Nhờ Claude viết giáo án thế giới động vật rồi đổ vào mau_giao_an.docx thành giao_an_moi.docx.",
+    "assistant_tool_call": {
+      "name": "ask_cloud_draft",
+      "arguments": {
+        "goal": "Soạn giáo án chủ đề thế giới động vật theo cấu trúc trong mẫu",
+        "template_path": "mau_giao_an.docx"
+      }
+    }
+  },
+  {
+    "id": "ex_apply_draft_id",
+    "tags": ["draft", "claude", "gemini", "cloud", "apply"],
+    "user": "Đã có draft_id là draft_a1b2c3d4, hãy đổ vào mau_giao_an.docx thành giao_an_moi.docx.",
+    "assistant_tool_call": {
+      "name": "apply_draft",
+      "arguments": {
+        "draft_id": "draft_a1b2c3d4",
+        "template_path": "mau_giao_an.docx",
+        "out_path": "giao_an_moi.docx"
+      }
+    }
   }
 ]

@@ -8,7 +8,14 @@ import sys
 from pathlib import Path
 
 from vietdocs_ai import __version__
+from vietdocs_ai.draft_bridge import (
+    apply_draft_to_docx,
+    build_web_prompt_pack,
+    call_official_cloud_api,
+    save_draft,
+)
 from vietdocs_ai.lfm3_agent import run_agent_turn
+from vietdocs_ai.mcp_server import serve_stdio
 from vietdocs_ai.ooxml_qa import (
     compare_table_structures,
     create_vn_docx,
@@ -67,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     p_run.add_argument("--model", default="LFM3-1.7B")
     p_run.add_argument("--no-skills", action="store_true", help="Disable skill routing (baseline comparison).")
+    p_run.add_argument("--cloud-tools", action="store_true", help="Enable ask_cloud_draft / apply_draft hybrid tools.")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--json", action="store_true")
 
@@ -75,6 +83,37 @@ def main(argv: list[str] | None = None) -> int:
     p_chat.add_argument("--file", default=None)
     p_chat.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     p_chat.add_argument("--model", default="LFM3-1.7B")
+
+    p_mcp = sub.add_parser("mcp-serve", help="Run VietDocs AI stdio JSON-RPC 2.0 MCP server (Claude Desktop / Antigravity).")
+    p_mcp.add_argument("--work-dir", default=".", help="Confined workspace folder for .docx/.pdf read & write.")
+
+    p_prm = sub.add_parser("prompt", help="Build 1-click Vietnamese prompt pack for Claude/ChatGPT/Gemini Web.")
+    p_prm.add_argument("goal")
+    p_prm.add_argument("--template", type=Path, default=None)
+    p_prm.add_argument("--provider", choices=("claude", "chatgpt", "gemini"), default="claude")
+    p_prm.add_argument("--copy", action="store_true")
+
+    p_di = sub.add_parser("draft-ingest", help="Store raw Cloud text as a @draft_id handle for local patching.")
+    p_di.add_argument("--work-dir", default=".")
+    p_di.add_argument("--file", type=Path, default=None)
+    p_di.add_argument("--text", default=None)
+    p_di.add_argument("--title", default="")
+
+    p_da = sub.add_parser("draft-apply", help="Apply a stored @draft_id into a fresh NĐ30 .docx or existing template.")
+    p_da.add_argument("draft_id")
+    p_da.add_argument("out", type=Path)
+    p_da.add_argument("--work-dir", default=".")
+    p_da.add_argument("--template", type=Path, default=None)
+    p_da.add_argument("--title", default=None)
+
+    p_cd = sub.add_parser("cloud-draft", help="Draft via official API (VIETDOCS_CLOUD_API_KEY), store @draft_id, optionally build .docx.")
+    p_cd.add_argument("goal")
+    p_cd.add_argument("--work-dir", default=".")
+    p_cd.add_argument("--template", type=Path, default=None)
+    p_cd.add_argument("--provider", choices=("openai_compat", "gemini"), default="openai_compat")
+    p_cd.add_argument("--base-url", default=None)
+    p_cd.add_argument("--model", default=None)
+    p_cd.add_argument("--out", type=Path, default=None)
 
     p_ins = sub.add_parser("inspect", help="Inspect OOXML table grid & merge invariants.")
     p_ins.add_argument("docx", type=Path)
@@ -112,12 +151,63 @@ def main(argv: list[str] | None = None) -> int:
             model=args.model,
             input_file=Path(args.file) if args.file else None,
             use_skills=not args.no_skills,
+            use_cloud_tools=args.cloud_tools,
             dry_run=args.dry_run,
         )
         if args.json or args.dry_run:
             print(json.dumps(res, ensure_ascii=False, indent=2))
         else:
             print(res["answer"])
+        return 0
+    if args.cmd == "mcp-serve":
+        return serve_stdio(work_dir=Path(args.work_dir).resolve())
+    if args.cmd == "prompt":
+        pack = build_web_prompt_pack(
+            args.goal,
+            template_path=args.template.resolve() if args.template else None,
+            target_provider=args.provider,
+            copy_to_clipboard=args.copy,
+        )
+        print(json.dumps(pack, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "draft-ingest":
+        raw = args.file.read_text(encoding="utf-8") if args.file else (args.text if args.text is not None else sys.stdin.read())
+        res = save_draft(Path(args.work_dir).resolve(), raw_text=raw, title=args.title, source="cli_ingest")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "draft-apply":
+        res = apply_draft_to_docx(
+            Path(args.work_dir).resolve(),
+            draft_id=args.draft_id,
+            out_path=args.out.resolve(),
+            template_path=args.template.resolve() if args.template else None,
+            title_override=args.title,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "cloud-draft":
+        wdir = Path(args.work_dir).resolve()
+        pack = build_web_prompt_pack(
+            args.goal,
+            template_path=args.template.resolve() if args.template else None,
+            target_provider="claude",
+        )
+        reply = call_official_cloud_api(
+            pack["prompt_text"],
+            provider=args.provider,
+            base_url=args.base_url,
+            model=args.model,
+        )
+        saved = save_draft(wdir, raw_text=reply, source=f"cloud_api:{args.provider}")
+        out_res: dict[str, object] = {"draft": saved}
+        if args.out is not None:
+            out_res["docx"] = apply_draft_to_docx(
+                wdir,
+                draft_id=saved["draft_id"],
+                out_path=args.out.resolve(),
+                template_path=args.template.resolve() if args.template else None,
+            )
+        print(json.dumps(out_res, ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "chat":
         return _cmd_chat(args)

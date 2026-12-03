@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from vietdocs_ai import lfm3_agent, ooxml_qa, skills_loader  # noqa: E402
+from vietdocs_ai import draft_bridge, lfm3_agent, mcp_server, ooxml_qa, skills_loader  # noqa: E402
 
 
 class TestVietDocsAI(unittest.TestCase):
@@ -122,6 +122,79 @@ class TestVietDocsAI(unittest.TestCase):
             self.assertTrue((root / "thong_bao.docx").exists())
             self.assertIn("thong_bao.docx", res["answer"])
             self.assertEqual(res["tool_trace"][0]["result"]["status"], "PASS")
+
+    def test_draft_buffer_and_slot_patching(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tmpl = root / "mau_tuan.docx"
+            out = root / "giao_an_hoan_chinh.docx"
+            ooxml_qa.create_vn_docx(
+                tmpl,
+                title="KẾ HOẠCH TUẦN",
+                paragraphs=["Chủ đề: {{CHU_DE}}"],
+                table_rows=[["Mục tiêu", "Tổ chức hoạt động"], ["{{MUC_TIEU}}", "{{TO_CHUC}}"]],
+            )
+            pack = draft_bridge.build_web_prompt_pack(
+                "Soạn hoạt động nhận biết con mèo cho trẻ 3 tuổi", template_path=tmpl, target_provider="claude"
+            )
+            self.assertEqual(pack["status"], "PASS")
+            self.assertEqual(pack["discovered_placeholders"], ["CHU_DE", "MUC_TIEU", "TO_CHUC"])
+            self.assertIn("claude.ai/new?q=", pack["provider_url"])
+
+            cloud_reply = (
+                "[SLOT:CHU_DE]\nThế giới động vật\n"
+                "[SLOT:MUC_TIEU]\n- Kiến thức: Trẻ gọi đúng tên con mèo.\n- Kỹ năng: Bắt chước tiếng kêu meo meo.\n"
+                "[SLOT:TO_CHUC]\nCô cho trẻ quan sát tranh, bắt chước tiếng kêu meo meo.\n"
+            )
+            saved = draft_bridge.save_draft(root, raw_text=cloud_reply, source="claude_test")
+            self.assertEqual(saved["status"], "PASS")
+            self.assertTrue(saved["draft_id"].startswith("draft_"))
+
+            patched = draft_bridge.apply_draft_to_docx(
+                root,
+                draft_id=saved["draft_id"],
+                out_path=out,
+                template_path=tmpl,
+                forbidden_terms=["{{MUC_TIEU}}", "{{TO_CHUC}}"],
+            )
+            self.assertEqual(patched["status"], "PASS")
+            self.assertEqual(patched["grid_diffs"], 0)
+            readback = ooxml_qa.read_docx_text(out)["text"]
+            self.assertIn("Thế giới động vật", readback)
+            self.assertIn("meo meo", readback)
+            import zipfile
+            xml_out = zipfile.ZipFile(out).read("word/document.xml").decode("utf-8")
+            self.assertIn("br />", xml_out)
+
+    def test_mcp_server_stdio_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            init_resp = mcp_server.handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+                work_dir=root,
+            )
+            self.assertEqual(init_resp["result"]["serverInfo"]["name"], "vietdocs-mcp")
+            tools_resp = mcp_server.handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                work_dir=root,
+            )
+            tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
+            self.assertTrue({"inspect_docx", "create_vn_document", "fill_template_cells", "prepare_web_prompt", "store_draft", "apply_draft"}.issubset(tool_names))
+
+            call_resp = mcp_server.handle_mcp_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_vn_document",
+                        "arguments": {"out_path": "mcp_doc.docx", "title": "VĂN BẢN MCP", "paragraphs": ["Tạo từ Claude Desktop MCP."]},
+                    },
+                },
+                work_dir=root,
+            )
+            self.assertFalse(call_resp["result"]["isError"])
+            self.assertTrue((root / "mcp_doc.docx").is_file())
 
 
 if __name__ == "__main__":

@@ -8,8 +8,14 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from vietdocs_ai.draft_bridge import (
+    apply_draft_to_docx,
+    build_web_prompt_pack,
+    call_official_cloud_api,
+    save_draft,
+)
 from vietdocs_ai.ooxml_qa import (
     create_vn_docx,
     extract_table_signatures,
@@ -153,6 +159,43 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
     },
 ]
 
+HYBRID_CLOUD_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_cloud_draft",
+            "description": "Gui yeu cau viet noi dung dai len AI Cloud va luu thanh ma @draft_id ngan gon.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "goal": {"type": "string", "description": "Mo ta chi tiet noi dung can Cloud viet."},
+                    "template_path": {"type": "string", "description": "Tep .docx mau (neu co) de tach the [SLOT:...]."},
+                    "provider": {"type": "string", "description": "Mac dinh 'auto' (API chinh thuc hoac tao prompt web)."},
+                },
+                "required": ["goal"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_draft",
+            "description": "Do noi dung tu ma draft_id vao tep .docx moi hoac va vao tep mau ma khong can chep lai van ban.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "draft_id": {"type": "string", "description": "Ma nhap da luu, vi du 'draft_a1b2c3d4'."},
+                    "out_path": {"type": "string", "description": "Duong dan tep .docx dau ra."},
+                    "template_path": {"type": "string", "description": "Tep .docx mau can giu khung (tuy chon)."},
+                    "title_override": {"type": "string", "description": "Tieu de neu tao moi."},
+                    "forbidden_terms": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["draft_id", "out_path"],
+            },
+        },
+    },
+]
+
 
 def _check_not_secret(path: Path) -> None:
     for part in path.parts:
@@ -180,8 +223,57 @@ def execute_tool(
     *,
     work_dir: Path,
     read_file_allow: Path | None = None,
+    cloud_callback: Callable[[str, Path | None], str] | None = None,
 ) -> dict[str, Any]:
     """Execute one constrained document tool safely inside work_dir."""
+    if name == "ask_cloud_draft":
+        tmpl = (
+            resolve_safe_path(str(args["template_path"]), work_dir, allow_external_read=read_file_allow)
+            if args.get("template_path")
+            else None
+        )
+        pack = build_web_prompt_pack(
+            str(args["goal"]),
+            template_path=tmpl,
+            target_provider=str(args.get("provider", "claude")),
+            copy_to_clipboard=False,
+        )
+        if cloud_callback is not None:
+            raw_reply = cloud_callback(pack["prompt_text"], tmpl)
+            return save_draft(work_dir, raw_text=raw_reply, source="cloud_callback")
+        if os.environ.get("VIETDOCS_CLOUD_API_KEY", "").strip():
+            prov = os.environ.get("VIETDOCS_CLOUD_PROVIDER", "openai_compat")
+            raw_reply = call_official_cloud_api(
+                pack["prompt_text"],
+                provider=prov,
+                base_url=os.environ.get("VIETDOCS_CLOUD_BASE_URL"),
+                model=os.environ.get("VIETDOCS_CLOUD_MODEL"),
+            )
+            return save_draft(work_dir, raw_text=raw_reply, source=f"cloud_api:{prov}")
+        return {
+            "status": "PROMPT_READY",
+            "note": "Chua bat VIETDOCS_CLOUD_API_KEY; hay copy prompt_text sang Claude/ChatGPT/Gemini Web roi nap lai qua draft-ingest.",
+            "provider_url": pack["provider_url"],
+            "discovered_placeholders": pack["discovered_placeholders"],
+            "prompt_text": pack["prompt_text"],
+        }
+
+    if name == "apply_draft":
+        out = resolve_safe_path(str(args["out_path"]), work_dir)
+        tmpl = (
+            resolve_safe_path(str(args["template_path"]), work_dir, allow_external_read=read_file_allow)
+            if args.get("template_path")
+            else None
+        )
+        return apply_draft_to_docx(
+            work_dir,
+            draft_id=str(args["draft_id"]),
+            out_path=out,
+            template_path=tmpl,
+            title_override=args.get("title_override"),
+            forbidden_terms=[str(x) for x in args.get("forbidden_terms", [])],
+        )
+
     if name == "inspect_docx":
         p = resolve_safe_path(str(args["docx_path"]), work_dir, allow_external_read=read_file_allow)
         sigs = extract_table_signatures(read_document_xml(p))
@@ -275,15 +367,20 @@ def run_agent_turn(
     skills_dir: Path | None = None,
     max_steps: int = 4,
     use_skills: bool = True,
+    use_cloud_tools: bool = False,
+    cloud_callback: Callable[[str, Path | None], str] | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Run one multi-step Vietnamese user request against local LFM3 / OpenAI-compatible runtime."""
     work_dir.mkdir(parents=True, exist_ok=True)
+    has_cloud = bool(use_cloud_tools or cloud_callback is not None)
     if use_skills:
         routed_skills, routed_ex = route_skills_and_examples(
-            user_query, has_input_file=(input_file is not None), skills_dir=skills_dir
+            user_query, has_input_file=(input_file is not None), has_cloud_tools=has_cloud, skills_dir=skills_dir
         )
-        sys_prompt = build_system_prompt(user_query, has_input_file=(input_file is not None), skills_dir=skills_dir)
+        sys_prompt = build_system_prompt(
+            user_query, has_input_file=(input_file is not None), has_cloud_tools=has_cloud, skills_dir=skills_dir
+        )
     else:
         routed_skills, routed_ex = ([], [])
         sys_prompt = "Bạn là trợ lý soạn thảo Word. Hãy chọn tool phù hợp nếu cần."
@@ -297,6 +394,8 @@ def run_agent_turn(
         {"role": "user", "content": user_msg},
     ]
 
+    tools = list(TOOLS_SCHEMA) + (list(HYBRID_CLOUD_TOOLS) if (use_cloud_tools or cloud_callback is not None) else [])
+
     if dry_run:
         return {
             "dry_run": True,
@@ -305,7 +404,7 @@ def run_agent_turn(
             "routed_skills": [s.name for s in routed_skills],
             "routed_examples": [e["id"] for e in routed_ex],
             "system_prompt_chars": len(sys_prompt),
-            "tool_count": len(TOOLS_SCHEMA),
+            "tool_count": len(tools),
         }
 
     api_key = os.environ.get("VIETDOCS_API_KEY")
@@ -316,7 +415,7 @@ def run_agent_turn(
         payload = {
             "model": model,
             "messages": messages,
-            "tools": TOOLS_SCHEMA,
+            "tools": tools,
             "tool_choice": "auto",
             "temperature": 0.1,
             "max_tokens": 1024,
@@ -336,7 +435,13 @@ def run_agent_turn(
             raw_args = fn.get("arguments", "{}")
             try:
                 parsed = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-                result = execute_tool(fname, parsed, work_dir=work_dir, read_file_allow=input_file)
+                result = execute_tool(
+                    fname,
+                    parsed,
+                    work_dir=work_dir,
+                    read_file_allow=input_file,
+                    cloud_callback=cloud_callback,
+                )
             except Exception as exc:
                 parsed = {"_raw": raw_args}
                 result = {"status": "ERROR", "error": f"{type(exc).__name__}: {exc}"}
